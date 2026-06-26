@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+outputs/
+data/*.pt
+*.ckpt
+wandb/
+.DS_Store
+
+# demos.pt is committed via Git LFS (offline RLPD seed); buffer .pt files in outputs/ stay ignored
+!data/demos.pt
