@@ -1,0 +1,164 @@
+{
+  "job_name": "banana_hilserl_ur7e_7d",
+  "seed": 1,
+  "batch_size": 256,
+  "steps": 1000000,
+  "fps": 30,
+  "control_time_s": 20.0,
+  "save_checkpoint": true,
+  "save_freq": 5000,
+  "keep_last_checkpoints": 3,
+  "log_freq": 500,
+  "output_dir": null,
+
+  "_comment_action_space": "7D [dx,dy,dz,wx,wy,wz,g] (DECISIONS #2). Continuous dims = 6 (pos + axis-angle rot) -> output_features.action.shape=[6]; gripper is the discrete tail (num_discrete_actions=3, DISCRETE_DIMENSION_INDEX=-1). Full stored action dim = 7. Superseded the rescued 4D train_hilserl_ur7e.json.",
+
+  "algorithm": {
+    "type": "sac",
+    "actor_lr": 3e-4,
+    "critic_lr": 3e-4,
+    "temperature_lr": 3e-4,
+
+    "_comment_discount": "gamma=0.997 (USER DECISION #3 / DESIGN §4.7): ~1/(1-0.997)=333-step (~11 s @30 Hz) effective horizon, covering the ~10-20 s task; prep gamma=0.99 gave only a 3.3 s horizon (0.99^600~=0.002, terminal reward invisible from episode start). Tension: higher gamma raises overestimation pressure on 2 critics -> WATCH Q-divergence at M7; fallback = shorten control_time_s to 10. LayerNorm'd critic (unconditional) mitigates.",
+    "discount": 0.997,
+
+    "_comment_use_backup_entropy": "false: RLPD on pixels uses no backup entropy (R02 §3), and it also removes an exploration-injecting term that would erode the BC warm-start. DEVIATES from the rescued prep config (which had true) DELIBERATELY per DESIGN §4.7 (do NOT silently inherit the dataclass default True).",
+    "use_backup_entropy": false,
+
+    "critic_target_update_weight": 0.005,
+    "num_critics": 2,
+    "num_subsample_critics": 2,
+
+    "_comment_temperature": "temperature_init=0.01 (exploitation-biased start, prep-faithful). target_entropy=-21 explicit (NOT the None-> -total_action_dim/2 = -3.5 default). total_action_dim in hilrl SAC = 6 continuous + 1 discrete = 7; DESIGN §2.3 wants -3*action_dim => -3*7 = -21, i.e. 6x more negative than the default -3.5, strongly biasing the temperature autotuner toward alpha->0 so the BC init is not eroded by re-injected exploration. WATCH alpha and policy-vs-BC KL in M7.",
+    "temperature_init": 0.01,
+    "target_entropy": -21.0,
+
+    "utd_ratio": 2,
+    "policy_update_freq": 1,
+    "grad_clip_norm": 10.0,
+    "use_torch_compile": false,
+
+    "critic_network_kwargs": {"hidden_dims": [256, 256], "activate_final": true, "final_activation": null},
+    "discrete_critic_network_kwargs": {"hidden_dims": [256, 256], "activate_final": true, "final_activation": null}
+  },
+
+  "policy": {
+    "num_discrete_actions": 3,
+    "vision_encoder_name": "lerobot/resnet10",
+    "freeze_vision_encoder": true,
+    "shared_encoder": true,
+    "image_encoder_hidden_dim": 32,
+    "state_encoder_hidden_dim": 256,
+    "latent_dim": 256,
+    "device": "cuda",
+    "storage_device": "cpu",
+    "use_amp": false,
+
+    "actor_network_kwargs": {"hidden_dims": [256, 256], "activate_final": true},
+    "policy_kwargs": {"use_tanh_squash": true, "std_min": -5, "std_max": 2, "init_final": 0.05},
+    "discrete_critic_network_kwargs": {"hidden_dims": [256, 256], "activate_final": true, "final_activation": null},
+
+    "input_features": {
+      "observation.state":       {"type": "STATE",  "shape": [7]},
+      "observation.images.cam1": {"type": "VISUAL", "shape": [3, 128, 128]},
+      "observation.images.cam2": {"type": "VISUAL", "shape": [3, 128, 128]}
+    },
+    "output_features": {
+      "action": {"type": "ACTION", "shape": [6]}
+    }
+  },
+
+  "buffer": {
+    "_comment_capacities": "offline>=60000 (rescued prep had 25000 which would evict once interventions grow it; hilrl default 10000 truncates ~54% of the 21524 demos -> data-loss bug, not tuning). online>=100000 (~54k steps per 30-min session @30 Hz + headroom). RAM ~200 KB/transition with dual 128x128 obs pairs -> ~12 GB offline @60k, ~20 GB online @100k; learner box should be >=48 GB (DESIGN §4.7 / risk #8).",
+    "online_ratio": 0.5,
+    "mixer": "online_offline",
+    "offline_buffer_capacity": 60000,
+    "online_buffer_capacity": 100000,
+    "online_step_before_learning": 100,
+    "use_drq": true,
+    "async_prefetch": false,
+    "storage_device": "cpu"
+  },
+
+  "actor_learner": {
+    "learner_host": "127.0.0.1",
+    "learner_port": 50051,
+    "policy_parameters_push_frequency": 4,
+    "queue_get_timeout": 2.0
+  },
+
+  "concurrency": {"actor": "threads", "learner": "threads"},
+
+  "env": {
+    "name": "real_robot",
+    "task": "put right banana in the pot",
+    "fps": 30,
+    "control_mode": "gamepad",
+    "image_size": [128, 128],
+    "gripper": {"use_gripper": true, "gripper_penalty": 0.0},
+    "reset": {
+      "fixed_reset_joint_positions": [3.05, -1.60, 1.90, -1.85, -1.55, -3.30, 0.02],
+      "reset_time_s": 5.0,
+      "control_time_s": 20.0
+    }
+  },
+
+  "normalization_mapping": {
+    "VISUAL": "MEAN_STD",
+    "STATE": "MIN_MAX",
+    "ENV": "MIN_MAX",
+    "ACTION": "MIN_MAX"
+  },
+
+  "dataset_stats": {
+    "observation.images.cam1": {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+    "observation.images.cam2": {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+    "observation.state": {
+      "min": [2.506379, -2.391092, 1.200254, -3.141332, -2.102934, -4.914474, 0.0118],
+      "max": [3.561876, -1.021552, 2.487616, -1.266623, -1.415739, -1.831519, 0.898]
+    },
+    "_comment_action_stats": "6-dim (continuous dims only; gripper tail passes through unnormalized). Demos are already normalized into [-1,1] by step_size / rot_step_size in the converter, so MIN_MAX with [-1,1] is identity.",
+    "action": {
+      "min": [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0],
+      "max": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    }
+  },
+
+  "wandb": {"enable": false, "project": "banana_in_pot_hilserl"},
+
+  "_realhil": {
+    "_comment": "realhil-only extensions; hilrl.load_config ignores keys starting with '_'. realhil.config.load_config parses this block into GatewayCfg + extras.",
+    "step_size": 0.05,
+    "rot_step_size": 0.12,
+    "_comment_rot_step_size": "axis-angle rad/tick normalization (M1 choice, frozen in CONTRACTS.md §1). Demo per-tick rotation deltas p99=0.030 rad, max=0.061 rad; /0.12 -> p99~=0.25, max~=0.50 of tanh range (mirrors the position dims' footprint under step_size=0.05), zero saturation. a=1 <-> 0.12 rad/tick ~= 3.6 rad/s ~= 206 deg/s, a plausible clutch-intervention ceiling with ~2x headroom over demo motion.",
+    "v_max_policy": 0.08,
+    "_comment_v_max_policy": "ONE shared speed ceiling (= human-path v_max), CONTRACTS §7 / DESIGN §3.2. Ramped together toward ~0.3 m/s in M6.",
+    "critic_pretrain_steps": 5000,
+    "_comment_critic_pretrain_steps": "PLACEHOLDER declared in M1, IMPLEMENTED in M2 (mujoco_hil_rl SAC + learner, actor-frozen critic-only updates on the offline buffer before online actor updates unlock; DESIGN §2.2). 0 disables. Gate: demo-(s,a) Q finite, positive-trending, non-divergent before actor updates unlock.",
+    "bc_warmstart_path": "outputs/bc/bc_banana_ur7e.pt",
+    "_comment_bc_warmstart_path": "PLACEHOLDER declared in M1, IMPLEMENTED in M2. Path to the BC-pretrained GaussianActor weights; loaded into the LEARNER's actor before training (DESIGN §2.1). First pushed weight blob hash must == BC weights.",
+
+    "gateway": {
+      "control_hz": 30,
+      "frame_wait_ms": 40.0,
+      "freshness_skew_ms": 50.0,
+      "freshness_age_ms": 100.0,
+      "zmq_endpoint": "tcp://127.0.0.1:5557"
+    },
+    "camera": {
+      "cam1_topic": "/cam1/color/image_raw/compressed",
+      "cam2_topic": "/cam2/color/image_raw/compressed",
+      "image_hw": [128, 128]
+    },
+    "robot": {
+      "fixed_reset_joint_positions": [3.05, -1.60, 1.90, -1.85, -1.55, -3.30, 0.02],
+      "end_effector_bounds": {"min": [-0.6, -0.6, 0.0], "max": [0.6, 0.6, 0.6]},
+      "max_deviation_rad": 0.5
+    },
+    "arbiter": {
+      "resume_align_tol": 0.08,
+      "engage_retry_hz": 5.0,
+      "pending_success_veto_s": 3.0
+    }
+  }
+}

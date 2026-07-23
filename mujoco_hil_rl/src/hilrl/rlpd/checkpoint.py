@@ -61,7 +61,14 @@ def _atomic_write_json(obj: Any, path: Path) -> None:
 def _atomic_save_safetensors(tensors: dict[str, torch.Tensor], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    cpu_tensors = {k: v.detach().cpu().contiguous() for k, v in tensors.items()}
+    # ``.clone()`` (not just ``.contiguous()``) breaks storage ALIASING before writing:
+    # with ``shared_encoder=True`` the SAC algorithm's state_dict exposes the SAME resnet
+    # encoder tensors under actor/critic/discrete-critic key prefixes, and
+    # ``safetensors.save_file`` refuses shared storage. Cloning writes each key as an
+    # independent copy; ``load_state_dict`` re-ties them into the one shared module on
+    # resume, so this is correct (and required for the checkpoint/resume path to work at
+    # all on the real banana network). Contiguity is preserved by the trailing call.
+    cpu_tensors = {k: v.detach().cpu().clone().contiguous() for k, v in tensors.items()}
     save_safetensors(cpu_tensors, str(tmp))
     os.replace(tmp, path)
 
