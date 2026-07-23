@@ -239,6 +239,67 @@ class SACAlgorithm:
         self._optimization_step += 1
         return stats
 
+    # ------------------------------------------------------------------ #
+    # Mandatory offline critic warm-up (B+ hardening, DESIGN §2.2).
+    #
+    # Before ANY online actor update, the critic (+ discrete critic) is trained on the
+    # offline/demo buffer with the ACTOR FROZEN. With a random critic the first actor
+    # updates (alpha*log pi - Q) are noise gradients that destroy the BC init (RLPD has
+    # no BC anchor). The shared vision-encoder legitimately warms up here (it is owned by
+    # the policy and trained by the critic); the actor HEAD (mean/std/network layers, i.e.
+    # ``policy.get_optim_params()["actor"]``) stays fixed — that is the "actor-update mask".
+    # ------------------------------------------------------------------ #
+    def freeze_actor_head(self, frozen: bool = True) -> None:
+        """Toggle ``requires_grad`` on the actor-head params (the actor-update mask).
+
+        Targets exactly the parameter set the actor optimizer would step
+        (``policy.get_optim_params()["actor"]``) — the shared encoder is NOT touched, so
+        the critic can still warm up the representation during pretrain.
+        """
+        for p in self.policy.get_optim_params()["actor"]:
+            p.requires_grad_(not frozen)
+
+    def critic_pretrain_step(self, batch: dict[str, Any]) -> dict[str, float]:
+        """One critic-only (critic + discrete critic) update; actor + temperature untouched."""
+        clip = self.config.grad_clip_norm
+        fb = self._prepare_forward_batch(batch, include_complementary_info=True)
+
+        loss_critic = self._compute_loss_critic(fb)
+        self.optimizers["critic"].zero_grad()
+        loss_critic.backward()
+        torch.nn.utils.clip_grad_norm_(self.critic_ensemble.parameters(), max_norm=clip)
+        self.optimizers["critic"].step()
+        logs = {"loss_critic": loss_critic.item()}
+
+        if self.policy_config.num_discrete_actions is not None:
+            loss_dc = self._compute_loss_discrete_critic(fb)
+            self.optimizers["discrete_critic"].zero_grad()
+            loss_dc.backward()
+            torch.nn.utils.clip_grad_norm_(self.policy.discrete_critic.parameters(), max_norm=clip)
+            self.optimizers["discrete_critic"].step()
+            logs["loss_discrete_critic"] = loss_dc.item()
+
+        self._update_target_networks()
+        return logs
+
+    @torch.no_grad()
+    def q_stats_on_demo(self, batch: dict[str, Any]) -> dict[str, float]:
+        """Q-value diagnostics on demo (s, a) pairs for the pretrain gate (DESIGN §2.2)."""
+        fb = self._prepare_forward_batch(batch, include_complementary_info=False)
+        actions = fb[ACTION]
+        if self.policy_config.num_discrete_actions is not None:
+            actions = actions[:, :DISCRETE_DIMENSION_INDEX]
+        q = self._critic_forward(
+            fb["state"], actions, use_target=False, observation_features=fb["observation_feature"]
+        )
+        return {
+            "q_mean": float(q.mean().item()),
+            "q_min": float(q.min().item()),
+            "q_max": float(q.max().item()),
+            "q_abs_max": float(q.abs().max().item()),
+            "finite": bool(torch.isfinite(q).all().item()),
+        }
+
     def _compute_loss_critic(self, batch: dict[str, Any]) -> Tensor:
         observations = batch["state"]
         actions = batch[ACTION]
