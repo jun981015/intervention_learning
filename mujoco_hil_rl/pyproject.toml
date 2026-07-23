@@ -5,22 +5,33 @@ description = "Standalone modular HIL-SERL / RLPD research stack (extracted from
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
+# Core deps — enough for `import hilrl` and the full learner/algo/buffer/transport
+# stack. Verified (M0, real_hil_rl): NO hilrl module top-level-imports mujoco/gym_hil/
+# pygame/hidapi/pynput — they are all lazily imported inside functions/methods — so
+# `import hilrl.*` (incl. run.actor, run.learner, sim) works WITHOUT the [sim] extra.
+# The robot-side actor env (real_hil_rl) installs hilrl without simulator/teleop baggage.
 dependencies = [
     "torch>=2.2",
     "numpy>=1.26",
     "gymnasium>=0.29",
-    "mujoco>=3.1",
-    "gym-hil==0.1.13",
     "safetensors>=0.4",
     "transformers>=4.40",
     "grpcio>=1.60",
     "protobuf>=4.25",
-    "pynput>=1.7",
-    "pygame>=2.5",
-    "hidapi>=0.14",
 ]
 
 [project.optional-dependencies]
+# Simulator + local teleop devices. Required only to RUN the gym_hil MuJoCo env
+# (`hilrl.sim.make_env`) and the keyboard/gamepad teleop devices — NOT to import hilrl.
+# The real UR7e actor (real_hil_rl) is a FORK of hilrl.run.actor that builds a ZMQ
+# gateway env instead of a sim env, so it never needs [sim] (fork lands in M3).
+sim = [
+    "mujoco>=3.1",
+    "gym-hil==0.1.13",
+    "pygame>=2.5",
+    "hidapi>=0.14",
+    "pynput>=1.7",
+]
 wandb = ["wandb>=0.16"]
 
 [dependency-groups]

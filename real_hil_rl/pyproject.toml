@@ -1,0 +1,44 @@
+[project]
+name = "realhil"
+version = "0.1.0"
+description = "Real-world HIL-SERL on UR7e + GELLO ('put the right banana in the pot'). Actor/learner/gateway stack over the hilrl core."
+readme = "README.md"
+# Target the dev/GPU box interpreter. NOTE: the ros2/ subpackage runs on the ROBOT
+# PC under the system ROS 2 interpreter (Humble/py3.10 OR Jazzy/py3.12 — TBD, see
+# CONTRACTS.md "Robot-PC environment facts"). Keep ros2/*.py syntax py3.10-compatible
+# regardless (no 3.11+/3.12-only syntax), since realhil itself is never pip-installed
+# into that env — the gateway imports its modules via PYTHONPATH / colcon overlay.
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+    # hilrl core consumed as a PATH dependency — no code copying (DESIGN §7.3).
+    "hilrl @ file:../mujoco_hil_rl",
+    "torch>=2.2",
+    "pyzmq>=25.0",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# lerobot is used ONLY by scripts/ (dataset conversion) + reward-classifier loading
+# (DESIGN §4.2 reuse ledger). It must never be imported by src/realhil runtime modules.
+lerobot = ["lerobot"]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/realhil"]
+
+[tool.pytest.ini_options]
+# Disable ROS 2 ament/launch pytest plugins that leak in from a sourced ROS overlay
+# (same guard as mujoco_hil_rl). Keeps `pytest real_hil_rl/tests` collecting cleanly.
+addopts = "-p no:launch_pytest -p no:launch_testing -p no:launch_ros -p no:ament_xmllint -p no:ament_pep257 -p no:ament_mypy -p no:ament_flake8 -p no:ament_copyright -p no:ament_lint"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]

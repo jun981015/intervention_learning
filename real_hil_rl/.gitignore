@@ -1,0 +1,24 @@
+# Large / regenerable artifacts — never committed
+# (repo convention: no checkpoints / replay / logs / wandb in git)
+# demos.pt (4GB) rebuilds via scripts/convert_offline_buffer.py; source on HF Bigenlight/banana_in_pot_rl
+data/
+# BC/RL checkpoints, logs, wandb, eval reports
+outputs/
+*.pt
+*.ckpt
+*.log
+wandb/
+
+# Rescued artifact payloads — git-ignored; manifest + small text/config kept
+artifacts/**
+!artifacts/manifest.sha256
+!artifacts/**/*.json
+!artifacts/**/*.md
+!artifacts/**/*.py
+!artifacts/**/*.urdf
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
